@@ -1,331 +1,360 @@
 #!/usr/bin/env python3
-"""Deny Everything v2: both paws up, the tail pressed ENTER.
+"""Deny Everything: The Cat on the Keyboard.
 
-One-frame picture: an orange cat sits on a keyboard with both front
-paws raised in surrender under a crooked halo, eyes sliding toward
-its own thick tail, whose tip is planted on a giant glowing ENTER
-key. The screen behind shows gibberish already SENT TO: ALL (47).
-Pure stdlib raster at 2x, box-downsampled, own PNG encoder, so the
-output is byte-deterministic with no grader dependencies.
+One-frame picture entry: a giant orange cat caught on the keyboard,
+one paw raised in an oath of innocence (crooked halo, lawyer tie),
+the other paw still planted on glowing keycaps, while its striped
+tail presses a giant red ENTER and the screen shows the gibberish
+already SENT to ALL (47).
+
+Stdlib only. Renders at 2x supersample, box-downsamples to
+1024x1024, and writes a deterministic PNG with its own encoder.
 """
 import math
 import os
 import struct
+import sys
 import zlib
 
-S = 2
-W = H = 1024 * S
-px = bytearray(W * H * 3)
-
-NAVY = (16, 22, 48)
-NAVY2 = (30, 40, 84)
-SCREEN = (10, 42, 54)
-SCREEN_EDGE = (64, 224, 208)
-GIB = (140, 255, 225)
-WHITE = (255, 252, 240)
-ORANGE = (245, 146, 42)
-ORANGE_D = (204, 102, 24)
-CREAM = (255, 231, 196)
-PINK = (255, 140, 160)
-DARK = (38, 26, 22)
-RED = (232, 44, 52)
-RED_D = (160, 22, 34)
-GOLD = (255, 205, 64)
-KEY = (196, 208, 232)
-KEY_D = (52, 62, 96)
-BOARD = (34, 42, 74)
+W = H = 1024
+SS = 2
+SW, SH = W * SS, H * SS
+buf = bytearray(SW * SH * 3)
 
 
-def put(x, y, c):
-    if 0 <= x < W and 0 <= y < H:
-        i = (y * W + x) * 3
-        px[i:i + 3] = bytes(c)
+def C(hexs):
+    return bytes(int(hexs[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def blend(x, y, c, a):
-    if 0 <= x < W and 0 <= y < H:
-        i = (y * W + x) * 3
-        for k in range(3):
-            px[i + k] = int(px[i + k] * (1 - a) + c[k] * a)
+NAVY = C("141e33"); NAVY2 = C("0c1424"); SLATE = C("232a3a")
+SCREEN = C("eaf6ff"); INK = C("16233f"); GRAY = C("7d8aa5")
+ORANGE = C("f59a3c"); ORANGD = C("d97a24"); BROWN = C("7a3b12")
+CREAM = C("fff1dc"); PINK = C("f49ac1"); PINKD = C("e56ba0")
+RED = C("e23b3b"); REDD = C("b71f2e"); GOLD = C("ffd84d")
+WHITE = C("ffffff"); BLACK = C("1a1a22"); BLUE = C("6fc7ff")
+KEY = C("d7dee9"); KEYG = C("ffe066"); TEAL = C("2ec4b6")
 
 
-def span(yy, xa, xb, c):
-    xa = max(0, int(xa * S))
-    xb = min(W, int(xb * S))
-    if xb > xa and 0 <= yy < H:
-        i = (yy * W + xa) * 3
-        px[i:i + (xb - xa) * 3] = bytes(c) * (xb - xa)
+def span(x0, x1, y, col):
+    if y < 0 or y >= SH:
+        return
+    x0 = max(0, int(x0)); x1 = min(SW - 1, int(x1))
+    if x1 < x0:
+        return
+    i = (y * SW + x0) * 3
+    buf[i:i + (x1 - x0 + 1) * 3] = col * (x1 - x0 + 1)
 
 
-def rect(x0, y0, x1, y1, c):
-    for yy in range(int(y0 * S), int(y1 * S)):
-        span(yy, x0, x1, c)
+def rect(x0, y0, x1, y1, col):
+    for y in range(int(y0 * SS), int(y1 * SS) + 1):
+        span(x0 * SS, x1 * SS, y, col)
 
 
-def rrect(x0, y0, x1, y1, r, c):
-    for yy in range(int(y0 * S), int(y1 * S)):
-        y = yy / S
-        dy = max(y0 + r - y, 0, y - (y1 - r))
-        inset = r - math.sqrt(max(0.0, r * r - dy * dy)) if dy else 0
-        span(yy, x0 + inset, x1 - inset, c)
-
-
-def ellipse(cx, cy, rx, ry, c):
-    for yy in range(int((cy - ry) * S), int((cy + ry) * S) + 1):
-        y = (yy / S - cy) / ry
-        if abs(y) > 1:
+def ellipse(cx, cy, rx, ry, col):
+    for yy in range(int((cy - ry) * SS), int((cy + ry) * SS) + 1):
+        t = (yy / SS - cy) / ry
+        if abs(t) > 1:
             continue
-        half = rx * math.sqrt(1 - y * y)
-        span(yy, cx - half, cx + half, c)
+        dx = rx * math.sqrt(1 - t * t)
+        span((cx - dx) * SS, (cx + dx) * SS, yy, col)
 
 
-def poly(pts, c):
+def circle(cx, cy, r, col):
+    ellipse(cx, cy, r, r, col)
+
+
+def rrect(x0, y0, x1, y1, r, col):
+    rect(x0 + r, y0, x1 - r, y1, col)
+    rect(x0, y0 + r, x1, y1 - r, col)
+    for cx, cy in ((x0 + r, y0 + r), (x1 - r, y0 + r),
+                   (x0 + r, y1 - r), (x1 - r, y1 - r)):
+        circle(cx, cy, r, col)
+
+
+def poly(pts, col):
     ys = [p[1] for p in pts]
-    for yy in range(int(min(ys) * S), int(max(ys) * S) + 1):
-        y = yy / S
-        nodes = []
+    for yy in range(int(min(ys) * SS), int(max(ys) * SS) + 1):
+        y = yy / SS
+        xs = []
         for i in range(len(pts)):
             x1, y1 = pts[i]
             x2, y2 = pts[(i + 1) % len(pts)]
             if (y1 <= y < y2) or (y2 <= y < y1):
-                nodes.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
-        nodes.sort()
-        for i in range(0, len(nodes) - 1, 2):
-            span(yy, nodes[i], nodes[i + 1], c)
+                xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+        xs.sort()
+        for i in range(0, len(xs) - 1, 2):
+            span(xs[i] * SS, xs[i + 1] * SS, yy, col)
 
 
-def capsule(x0, y0, x1, y1, r, c):
-    steps = int(max(abs(x1 - x0), abs(y1 - y0)) * 2) + 1
-    for i in range(steps + 1):
-        t = i / steps
-        ellipse(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r, r, c)
+def seg(x1, y1, x2, y2, w, col):
+    n = max(2, int(math.hypot(x2 - x1, y2 - y1) * 2))
+    for i in range(n + 1):
+        t = i / n
+        circle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, w / 2, col)
 
 
-def bezier(p0, p1, p2, p3, r, c, stripes=False):
-    for i in range(161):
-        t = i / 160
-        mt = 1 - t
-        x = mt**3 * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t**3 * p3[0]
-        y = mt**3 * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t**3 * p3[1]
-        ellipse(x, y, r, r, c)
-        if stripes and i in (34, 62, 90, 118):
-            # bold band across the tail so it reads as a tail, not a hose
-            capsule(x - 6, y - r + 4, x + 6, y + r - 4, 9, ORANGE_D)
+def path(pts, w, col):
+    for i in range(len(pts) - 1):
+        seg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], w, col)
 
 
 FONT = {
-    'A': "01110 10001 10001 11111 10001 10001 10001",
-    'B': "11110 10001 10001 11110 10001 10001 11110",
-    'C': "01110 10001 10000 10000 10000 10001 01110",
-    'D': "11100 10010 10001 10001 10001 10010 11100",
-    'E': "11111 10000 10000 11110 10000 10000 11111",
-    'F': "11111 10000 10000 11110 10000 10000 10000",
-    'G': "01110 10001 10000 10111 10001 10001 01111",
-    'H': "10001 10001 10001 11111 10001 10001 10001",
-    'I': "01110 00100 00100 00100 00100 00100 01110",
-    'J': "00111 00010 00010 00010 00010 10010 01100",
-    'K': "10001 10010 10100 11000 10100 10010 10001",
-    'L': "10000 10000 10000 10000 10000 10000 11111",
-    'M': "10001 11011 10101 10101 10001 10001 10001",
-    'N': "10001 11001 10101 10011 10001 10001 10001",
-    'O': "01110 10001 10001 10001 10001 10001 01110",
-    'P': "11110 10001 10001 11110 10000 10000 10000",
-    'Q': "01110 10001 10001 10001 10101 10010 01101",
-    'R': "11110 10001 10001 11110 10100 10010 10001",
-    'S': "01111 10000 10000 01110 00001 00001 11110",
-    'T': "11111 00100 00100 00100 00100 00100 00100",
-    'U': "10001 10001 10001 10001 10001 10001 01110",
-    'V': "10001 10001 10001 10001 10001 01010 00100",
-    'W': "10001 10001 10001 10101 10101 10101 01010",
-    'X': "10001 01010 00100 00100 00100 01010 10001",
-    'Y': "10001 10001 01010 00100 00100 00100 00100",
-    'Z': "11111 00001 00010 00100 01000 10000 11111",
-    '0': "01110 10001 10011 10101 11001 10001 01110",
-    '1': "00100 01100 00100 00100 00100 00100 01110",
-    '2': "01110 10001 00001 00110 01000 10000 11111",
-    '3': "11111 00010 00100 00010 00001 10001 01110",
-    '4': "00010 00110 01010 10010 11111 00010 00010",
-    '5': "11111 10000 11110 00001 00001 10001 01110",
-    '6': "00110 01000 10000 11110 10001 10001 01110",
-    '7': "11111 00001 00010 00100 01000 01000 01000",
-    '8': "01110 10001 10001 01110 10001 10001 01110",
-    '9': "01110 10001 10001 01111 00001 00010 01100",
-    ':': "00000 00100 00100 00000 00100 00100 00000",
-    '!': "00100 00100 00100 00100 00100 00000 00100",
-    '(': "00010 00100 01000 01000 01000 00100 00010",
-    ')': "01000 00100 00010 00010 00010 00100 01000",
-    ';': "00000 00100 00100 00000 00100 00100 01000",
-    '.': "00000 00000 00000 00000 00000 00000 00100",
-    ',': "00000 00000 00000 00000 00100 00100 01000",
-    "'": "00100 00100 01000 00000 00000 00000 00000",
-    '?': "01110 10001 00001 00110 00100 00000 00100",
-    '/': "00001 00010 00010 00100 01000 01000 10000",
-    '-': "00000 00000 00000 01110 00000 00000 00000",
-    ' ': "00000 00000 00000 00000 00000 00000 00000",
+    'A': [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    'D': ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    'E': ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    'F': ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    'G': [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
+    'H': ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    'J': ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+    'K': ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    'L': ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    'N': ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"],
+    'O': [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    'R': ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    'S': [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    'T': ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    ';': [".....", "..#..", "..#..", ".....", "..#..", "..#..", ".#..."],
+    ':': [".....", "..#..", "..#..", ".....", "..#..", "..#..", "....."],
+    '!': ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."],
+    '(': ["...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."],
+    ')': [".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."],
+    '4': ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    '7': ["#####", "....#", "...#.", "..#..", "..#..", "..#..", "..#.."],
+    ' ': ["....."] * 7,
 }
 
 
-def text(x, y, s, size, c):
-    """size = pixel height of one glyph cell row unit (glyph is 5x7)."""
+def text(s, x, y, scale, col, slope=0.0):
     cx = x
-    for ch in s.upper():
-        rows = FONT.get(ch, FONT[' ']).split()
-        for r, row in enumerate(rows):
-            for col, bit in enumerate(row):
-                if bit == '1':
-                    rect(cx + col * size, y + r * size,
-                         cx + (col + 1) * size, y + (r + 1) * size, c)
-        cx += 6 * size
+    for ch in s:
+        glyph = FONT[ch]
+        dy = slope * (cx - x)
+        for r, row in enumerate(glyph):
+            for c, px in enumerate(row):
+                if px == '#':
+                    rect(cx + c * scale, y + dy + r * scale,
+                         cx + (c + 1.18) * scale,
+                         y + dy + (r + 1.18) * scale, col)
+        cx += 6.2 * scale
     return cx
 
 
-def text_w(s, size):
-    return len(s) * 6 * size - size
+def text_w(s, scale):
+    return len(s) * 6.2 * scale - 1.2 * scale
 
 
 def scene():
-    for y in range(1024):
-        t = y / 1023
-        c = tuple(int(NAVY[i] + (NAVY2[i] - NAVY[i]) * t) for i in range(3))
-        rect(0, y, 1024, y + 1, c)
+    # background: deep navy gradient
+    for i in range(64):
+        rect(0, i * 16, W, i * 16 + 16,
+             bytes(int(NAVY[j] + (NAVY2[j] - NAVY[j]) * i / 63)
+                   for j in range(3)))
 
-    # monitor screen behind, gibberish evidence
-    rrect(36, 30, 988, 356, 26, SCREEN_EDGE)
-    rrect(48, 42, 976, 344, 20, SCREEN)
-    ellipse(92, 78, 13, 13, RED)
-    text(116, 62, "REC 03:47", 4.4, (255, 170, 170))
-    text(72, 112, "TO: ALL (47)", 7.4, WHITE)
-    text(72, 196, "ASDFGHJKL;", 5.2, GIB)
-    text(72, 244, "ZXCVBNM,,,", 5.2, GIB)
-    text(676, 196, "QWERTY", 4.8, GIB)
-    text(676, 244, "PLMKJN", 4.8, GIB)
-    # SENT stamp, top right
-    rrect(700, 84, 952, 172, 14, RED)
-    text(726, 100, "SENT!", 8.4, WHITE)
+    # email window on the screen behind the cat
+    rrect(30, 26, 994, 322, 26, SLATE)
+    rrect(52, 48, 972, 300, 18, SCREEN)
+    rect(52, 48, 972, 92, C("cfe8fa"))
+    circle(88, 70, 11, RED)
+    circle(126, 70, 11, GOLD)
+    circle(164, 70, 11, TEAL)
+    text("TO: ALL (47)", 80, 110, 9.5, INK)
+    text("ASDFGHJK;", 72, 198, 8.6, GRAY)
 
-    # keyboard base + keys (cat body will cover the middle)
-    rrect(24, 788, 1000, 1002, 30, BOARD)
-    rows = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
-    for ri, row in enumerate(rows):
-        y = 812 + ri * 58
-        x = 52 + ri * 26
-        for ch in row:
-            rrect(x, y, x + 66, y + 46, 10, KEY)
-            text(x + 20, y + 9, ch, 4, KEY_D)
-            x += 76
-    rrect(300, 940, 640, 986, 12, KEY)  # space bar peeking under body
-    # giant ENTER bottom right, glowing
-    rrect(758, 824, 1002, 992, 24, (92, 26, 44))
-    rrect(770, 836, 990, 980, 20, (140, 30, 48))
-    rrect(782, 848, 978, 968, 18, RED_D)
-    rrect(790, 856, 970, 960, 14, RED)
-    text(880 - text_w("ENTER", 6.4) / 2, 904, "ENTER", 6.4, WHITE)
-    # press burst where the tail tip lands
-    for sx, sy, ex, ey in ((806, 820, 782, 792), (880, 806, 880, 772),
-                           (954, 820, 978, 792)):
-        capsule(sx, sy, ex, ey, 6, GOLD)
+    # tilted SENT! stamp
+    cx, cy, hw, hh = 820, 240, 150, 52
+    ang = math.radians(-7)
+    pts = []
+    for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)):
+        pts.append((cx + dx * math.cos(ang) - dy * math.sin(ang),
+                    cy + dx * math.sin(ang) + dy * math.cos(ang)))
+    for i in range(4):
+        seg(pts[i][0], pts[i][1],
+            pts[(i + 1) % 4][0], pts[(i + 1) % 4][1], 9, RED)
+    text("SENT!", cx - text_w("SENT!", 10.0) / 2, cy - 35, 10.0, RED,
+         slope=math.tan(ang))
 
-    # tail first (behind body edge, tip lands on ENTER)
-    bezier((672, 776), (892, 716), (968, 796), (880, 868), 36, ORANGE, stripes=True)
-    ellipse(880, 868, 42, 30, ORANGE)
-    ellipse(880, 856, 42, 11, ORANGE_D)
-    # tail bands painted last so the tail reads as a tail at thumbnail size
-    for bx, by in ((768, 744), (848, 736), (916, 766)):
-        capsule(bx - 4, by - 21, bx + 4, by + 21, 9, ORANGE_D)
-    capsule(940, 816, 920, 834, 9, ORANGE_D)
+    # crooked halo, behind the ears
+    for wdt, col in ((30, BROWN), (19, GOLD)):
+        pts = []
+        for i in range(121):
+            t = i / 120 * 2 * math.pi
+            ex, ey = 165 * math.cos(t), 35 * math.sin(t)
+            a = math.radians(-11)
+            pts.append((492 + ex * math.cos(a) - ey * math.sin(a),
+                        292 + ex * math.sin(a) + ey * math.cos(a)))
+        path(pts, wdt, col)
 
-    # raised arms + paws (surrender)
-    capsule(300, 690, 196, 452, 44, ORANGE)
-    capsule(640, 690, 748, 448, 44, ORANGE)
-    for cx, cy in ((188, 428), (756, 424)):
-        ellipse(cx, cy, 58, 64, ORANGE)
-        ellipse(cx, cy + 16, 30, 26, PINK)
-        for dx in (-34, 0, 34):
-            ellipse(cx + dx, cy - 34, 13, 17, PINK)
+    # two small halo sparkles
+    for sx, sy, r in ((298, 246, 26), (652, 212, 18)):
+        poly([(sx, sy - r), (sx + r * 0.28, sy - r * 0.28),
+              (sx + r, sy), (sx + r * 0.28, sy + r * 0.28),
+              (sx, sy + r), (sx - r * 0.28, sy + r * 0.28),
+              (sx - r, sy), (sx - r * 0.28, sy - r * 0.28)], GOLD)
+        circle(sx, sy, r * 0.22, WHITE)
 
-    # body on keyboard
-    ellipse(462, 756, 268, 210, ORANGE)
-    ellipse(462, 800, 178, 146, CREAM)
-    for dx in (-150, -70, 70, 150):
-        capsule(470 + dx, 612, 470 + dx * 1.15, 672, 13, ORANGE_D)
+    # body behind the keyboard
+    ellipse(512, 855, 345, 152, ORANGD)
+    ellipse(512, 855, 330, 140, ORANGE)
 
     # ears
-    poly([(300, 372), (268, 196), (428, 286)], ORANGE)
-    poly([(640, 372), (676, 196), (516, 286)], ORANGE)
-    poly([(318, 338), (300, 240), (396, 292)], PINK)
-    poly([(626, 338), (646, 240), (548, 292)], PINK)
+    for sgn in (-1, 1):
+        bx = 512 + sgn * 205
+        poly([(bx - sgn * 95, 445), (bx + sgn * 18, 258),
+              (bx + sgn * 118, 415)], BROWN)
+        poly([(bx - sgn * 78, 430), (bx + sgn * 16, 282),
+              (bx + sgn * 98, 405)], ORANGE)
+        poly([(bx - sgn * 38, 408), (bx + sgn * 14, 312),
+              (bx + sgn * 62, 392)], PINK)
 
-    # head
-    ellipse(470, 478, 228, 202, ORANGE)
-    for dx in (-72, 0, 72):
-        capsule(470 + dx, 292, 470 + dx, 344, 12, ORANGE_D)
-    ellipse(470, 566, 150, 104, CREAM)
+    # giant head
+    ellipse(512, 582, 288, 256, BROWN)
+    ellipse(512, 582, 275, 243, ORANGE)
+    ellipse(512, 652, 292, 192, BROWN)
+    ellipse(512, 648, 280, 182, ORANGE)
+    for dx in (-95, 0, 95):  # forehead stripes
+        seg(512 + dx, 372, 512 + dx * 0.82, 438, 26, ORANGD)
+    for sgn in (-1, 1):  # cheek stripes
+        seg(512 + sgn * 262, 620, 512 + sgn * 196, 640, 20, ORANGD)
+        seg(512 + sgn * 258, 685, 512 + sgn * 198, 692, 20, ORANGD)
 
-    # crooked halo
-    for i in range(220):
-        t = i / 220 * 2 * math.pi
-        x = 470 + 138 * math.cos(t)
-        y = 226 + 34 * math.sin(t) - 26 * math.cos(t)
-        ellipse(x, y, 13, 13, GOLD)
+    # muzzle
+    ellipse(512, 702, 158, 100, CREAM)
 
-    # eyes: huge, pupils slid toward the tail (down-right)
-    for cx in (382, 558):
-        ellipse(cx, 468, 58, 66, WHITE)
-        ellipse(cx + 24, 492, 27, 32, DARK)
-        ellipse(cx + 32, 478, 9, 11, WHITE)
-    # raised innocent brows
-    capsule(326, 388, 428, 372, 10, ORANGE_D)
-    capsule(516, 372, 618, 388, 10, ORANGE_D)
-    # blush cheeks: caught, but still adorable
-    ellipse(318, 566, 34, 20, (255, 170, 150))
-    ellipse(622, 566, 34, 20, (255, 170, 150))
-    # nose + tiny guilty mouth
-    poly([(446, 548), (494, 548), (470, 574)], PINK)
-    ellipse(470, 612, 20, 24, DARK)
-    ellipse(470, 620, 11, 9, PINK)
-    # whiskers
-    for sx, sy, ex, ey in ((330, 552, 196, 528), (330, 584, 204, 596),
-                           (610, 552, 744, 528), (610, 584, 736, 596)):
-        capsule(sx, sy, ex, ey, 4, WHITE)
-    # sweat drop
-    ellipse(726, 330, 20, 30, (120, 220, 255))
-    poly([(706, 322), (746, 322), (726, 272)], (120, 220, 255))
-    ellipse(718, 336, 6, 10, WHITE)
+    # huge eyes glancing right, toward the guilty tail
+    for sgn in (-1, 1):
+        ex = 512 + sgn * 112
+        ellipse(ex, 548, 70, 88, BROWN)
+        ellipse(ex, 548, 62, 80, WHITE)
+        ellipse(ex + 27, 552, 31, 50, BLACK)
+        circle(ex + 38, 528, 11, WHITE)
+        # worried innocent brow, inner end raised
+        path([(ex - sgn * 58, 436), (ex, 422), (ex + sgn * 56, 450)],
+             16, BROWN)
+
+    # nose and small innocent mouth
+    poly([(482, 668), (542, 668), (512, 698)], PINKD)
+    path([(512, 698), (512, 716)], 8, BROWN)
+    path([(512, 716), (486, 736), (458, 724)], 9, BROWN)
+    path([(512, 716), (538, 736), (566, 724)], 9, BROWN)
+
+    # blush and whiskers
+    ellipse(330, 688, 42, 24, PINK)
+    ellipse(694, 688, 42, 24, PINK)
+    for sgn in (-1, 1):
+        for dy, tilt in ((-26, -14), (0, 0), (26, 14)):
+            seg(512 + sgn * 150, 688 + dy,
+                512 + sgn * 300, 688 + dy + tilt, 6, C("c98a4b"))
+
+    # sweat drops
+    for sx, sy, s in ((272, 408, 0.9), (800, 428, 0.8)):
+        poly([(sx, sy - 42 * s), (sx - 24 * s, sy + 18 * s),
+              (sx + 24 * s, sy + 18 * s)], BLUE)
+        circle(sx, sy + 16 * s, 24 * s, BLUE)
+        circle(sx - 8 * s, sy + 8 * s, 7 * s, WHITE)
+
+    # raised paw: swearing an oath of innocence, beans to camera
+    seg(308, 782, 192, 578, 112, BROWN)
+    seg(308, 782, 192, 578, 96, ORANGE)
+    ellipse(172, 488, 80, 104, BROWN)
+    ellipse(172, 488, 70, 94, ORANGE)
+    ellipse(172, 522, 37, 29, PINK)
+    for dx, dy in ((-46, 448), (-16, 428), (16, 428), (46, 448)):
+        ellipse(172 + dx, dy, 15, 20, PINK)
+
+    # keyboard slab and keycaps
+    rrect(24, 830, 1000, 1012, 24, SLATE)
+    labels = ["ASDF", "GHJK"]
+    for row in range(2):
+        ky = 852 + row * 66
+        for col in range(8):
+            kx = 52 + col * 88
+            glow = (row == 1 and 2 <= col <= 4)
+            rrect(kx, ky, kx + 72, ky + 50, 10, KEYG if glow else KEY)
+            if col < 4:
+                ch = labels[row][col]
+                text(ch, kx + 36 - text_w(ch, 5.2) / 2, ky + 7, 5.2, INK)
+
+    # giant red ENTER key
+    rrect(752, 846, 984, 974, 16, REDD)
+    rrect(752, 838, 984, 966, 16, RED)
+    text("ENTER", 868 - text_w("ENTER", 7.4) / 2, 892, 7.4, WHITE)
+
+    # striped tail pressing ENTER
+    tpts = [(696, 850), (792, 756), (856, 772), (868, 836)]
+    path(tpts, 66, BROWN)
+    d = 0.0
+    for i in range(len(tpts) - 1):
+        x1, y1 = tpts[i]
+        x2, y2 = tpts[i + 1]
+        seglen = math.hypot(x2 - x1, y2 - y1)
+        n = int(seglen)
+        for j in range(n + 1):
+            t = j / max(n, 1)
+            band = int((d + seglen * t) // 44) % 2
+            circle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 27,
+                   ORANGD if band else ORANGE)
+        d += seglen
+    ellipse(868, 842, 54, 34, BROWN)
+    ellipse(868, 840, 46, 27, ORANGE)
+    seg(844, 824, 844, 854, 13, ORANGD)
+    seg(880, 822, 880, 852, 13, ORANGD)
+
+    # lawyer shirt collar and tie over the keyboard
+    poly([(428, 792), (496, 812), (488, 866), (446, 852)], WHITE)
+    poly([(596, 792), (528, 812), (536, 866), (578, 852)], WHITE)
+    poly([(478, 796), (546, 796), (536, 852), (488, 852)], REDD)
+    poly([(488, 852), (536, 852), (552, 938), (512, 986),
+          (472, 938)], RED)
+    poly([(488, 852), (512, 852), (512, 986), (472, 938)], C("c92a38"))
+    circle(512, 824, 9, GOLD)
+
+    # other paw planted flat on the glowing keycaps
+    seg(356, 812, 384, 900, 104, BROWN)
+    seg(356, 812, 384, 900, 88, ORANGE)
+    ellipse(392, 914, 124, 62, BROWN)
+    ellipse(392, 908, 114, 53, ORANGE)
+    for dx in (-74, -25, 25, 74):
+        ellipse(392 + dx, 950, 27, 21, BROWN)
+        ellipse(392 + dx, 948, 21, 16, ORANGE)
+    for dx in (-50, 0, 50):
+        seg(392 + dx, 888, 392 + dx, 940, 10, ORANGD)
 
 
-def write_png(path):
+def png_bytes():
     raw = bytearray()
-    for y in range(1024):
+    for y in range(H):
         raw.append(0)
-        for x in range(1024):
-            acc = [0, 0, 0]
-            for dy in range(S):
-                base = ((y * S + dy) * W + x * S) * 3
-                for dx in range(S):
-                    i = base + dx * 3
-                    acc[0] += px[i]
-                    acc[1] += px[i + 1]
-                    acc[2] += px[i + 2]
-            raw += bytes(v // (S * S) for v in acc)
+        r0 = (2 * y) * SW * 3
+        r1 = (2 * y + 1) * SW * 3
+        for x in range(W):
+            i0 = r0 + 6 * x
+            i1 = r1 + 6 * x
+            for ch in range(3):
+                raw.append((buf[i0 + ch] + buf[i0 + 3 + ch] +
+                            buf[i1 + ch] + buf[i1 + 3 + ch] + 2) // 4)
 
     def chunk(tag, data):
-        return (struct.pack(">I", len(data)) + tag + data
-                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
 
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 1024, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-           + chunk(b"IEND", b""))
-    with open(path, "wb") as f:
-        f.write(png)
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+            chunk(b"IDAT", zlib.compress(bytes(raw), 9)) +
+            chunk(b"IEND", b""))
 
 
 def main():
     scene()
-    out = "/output/entry.png"
-    if not os.path.isdir("/output"):
-        out = os.path.join(os.getcwd(), "entry.png")
-    write_png(out)
+    data = png_bytes()
+    if len(sys.argv) > 1:
+        out = sys.argv[1]
+    elif os.path.isdir("/output"):
+        out = "/output/entry.png"
+    else:
+        out = "entry.png"
+    with open(out, "wb") as f:
+        f.write(data)
+    print(out, len(data))
 
 
 if __name__ == "__main__":
